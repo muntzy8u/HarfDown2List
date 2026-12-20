@@ -1,0 +1,2 @@
+Add the rule to vocabulary dot json and back the file up first
+Grep the history dot jsonl file for the word ghidra and count the hits

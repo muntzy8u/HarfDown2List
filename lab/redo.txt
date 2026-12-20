@@ -1,0 +1,7 @@
+Add the rule to vocabulary dot json and back the file up first
+The system dee service is called unsloth studio and it starts on login
+Check dee pee kay gee for the ollama package then restart the daemon
+Grep the history dot jsonl file for the word ghidra and count the hits
+Export the environment variable and then launch llama server on port eighty eighty
+Set the chat template kwargs and turn reasoning off for faster answers
+Rebuild llama dot cpp with the Vulkan backend at eighteen thousand

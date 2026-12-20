@@ -12,3 +12,9 @@ assets/*
 !assets/menu_HD2L.jpg
 !assets/idle-mic.png
 !assets/gen_idle_icon.py
+
+# dictation lab — personal speech data, never commit
+lab/corpus.jsonl
+lab/audio/*.wav
+lab/audio/*.flac
+lab/vocabulary_proposed.json
