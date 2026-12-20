@@ -109,4 +109,4 @@ def initial_prompt():
     for _, right in load_vocab():
         if right not in seen:
             seen.append(right)
-    return " ".join(seen)[:400]
+    return " ".join(seen)[:800]

@@ -1,0 +1,4 @@
+[
+  ["venvbinpython", "venv/bin/python"],
+  ["history .jsonl", "history.jsonl"]
+]
