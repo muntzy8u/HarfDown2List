@@ -111,7 +111,7 @@ def polish(text):
                 ),
             }
         ],
-        "options": {"temperature": 0.1, "num_predict": 512},
+        "options": {"temperature": 0.1, "num_predict": 2048},
     }
     try:
         r = requests.post(

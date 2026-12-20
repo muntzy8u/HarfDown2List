@@ -613,11 +613,11 @@ def _translate(text, target):
                 ),
             }
         ],
-        "options": {"temperature": 0.2, "num_predict": 1024},
+       "options": {"temperature": 0.2, "num_predict": 4096},
     }
     try:
         url = getattr(config, "TTS_LLM_URL", "") or "http://127.0.0.1:11434"
-        r = requests.post(url + "/api/chat", json=payload, timeout=20.0)
+        r = requests.post(url + "/api/chat", json=payload, timeout=120.0)
         r.raise_for_status()
         out = r.json()["message"]["content"].strip()
         lowered = out.lower()

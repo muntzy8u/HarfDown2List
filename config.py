@@ -133,7 +133,7 @@ TTS_PERSONA_CYCLE = ["london", "london_warm", "london_bright"]
 TTS_ENGINE = "edge"
 # Hard cap on one utterance. A player that overruns is killed, so nothing
 # can sit on the audio device and wedge the machine.
-TTS_MAX_SECONDS = 300.0
+TTS_MAX_SECONDS = 900.0
 # Synthesise long text sentence by sentence (in parallel) and join the
 # pieces. Each sentence then gets its own phrase ending and a breath
 # between, instead of one long flat run. False = one request for
