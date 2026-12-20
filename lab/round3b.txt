@@ -1,0 +1,2 @@
+Mount the network volume before starting the training run on RunPod
+The speech to text pipeline uses faster whisper on the CPU with int eight
