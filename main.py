@@ -16,7 +16,7 @@ import notify
 import paste
 import vocabulary
 import voice_out
-from audio import Mic
+from audio import Mic, probe_peak
 from ui_bar import Bar
 from ui_bubble import Bubble, FLOWBAR, HANDSFREE, IDLE, PROCESSING, PTT_DOWN
 from ui_menu import Menu
@@ -29,6 +29,19 @@ HANDSFREE_SILENCE_S = 1.6     # stop after this much trailing silence
 HANDSFREE_MAX_S = 120.0       # hard cap
 LEVEL_SMOOTH = 0.55            # EMA alpha for the waveform
 LEVEL_BOOST = 3.0              # mic RMS -> bar height gain
+
+
+def _is_digital_silence(audio):
+    """True when the captured audio is exact zeros.
+
+    A muted, unplugged or dead microphone delivers zero samples; a quiet
+    room delivers small but non-zero ones. Whisper's VAD drops 100% of
+    the first and most of the second, so both end in an empty transcript.
+    They need different messages, so they are told apart here.
+    """
+    if audio.size == 0:
+        return False
+    return float(np.max(np.abs(audio))) == 0.0
 
 
 class App:
@@ -89,6 +102,29 @@ class App:
             self._hotkey_listener = listener
         except Exception as e:
             print(f"[app] esc-cancel unavailable: {e}", file=sys.stderr)
+
+    # ---------- microphone health ----------
+    def _check_mic_alive(self):
+        """Warn once, at startup, when the microphone is silent.
+
+        A muted, unplugged or dead mic returns exact zero samples. Whisper's
+        VAD then removes 100% of every chunk, the transcript comes back
+        empty, and the only trace is a VAD line in the log that says
+        nothing about the cause. Say what is actually wrong instead.
+        """
+        time.sleep(1.5)          # let the stream deliver its first blocks
+        if self.mic.peak_level() > 0.0:
+            return
+        logs.get_logger("app").warning(
+            "microphone is silent - every sample is zero")
+        print("[app] WARNING: the microphone returns zero samples - "
+              "nothing will be transcribed", flush=True)
+        notify.notify(
+            "HarfDown2List",
+            "The microphone is silent (zero samples). Unmute it, replug it, "
+            "or pick another input - 'hd2l --doctor' shows the details.",
+            timeout_ms=10000,
+        )
 
     # ---------- layer wiring ----------
     def build(self):
@@ -223,6 +259,20 @@ class App:
                     text = polished
             dt = time.monotonic() - t0
             print(f"[app] final: {dt:.1f}s  {text!r}", flush=True)
+            # A dead microphone looks exactly like "you said nothing": the
+            # transcript comes back empty. Say which one it was, instead of
+            # only logging a VAD line that says nothing about the cause.
+            silent = (not text) and _is_digital_silence(audio)
+            if silent:
+                logs.get_logger("app").warning(
+                    "session captured only zero samples - the microphone is silent"
+                )
+                notify.notify(
+                    "HarfDown2List",
+                    "No audio was captured: the microphone is silent. "
+                    "Check it - 'hd2l --doctor' shows the details.",
+                    timeout_ms=10000,
+                )
             if text:
                 win = paste.get_active_window()
                 ok = paste.paste(
@@ -235,17 +285,20 @@ class App:
                 self.last_transcript = text
                 if config.TTS_ENABLED:
                     voice_out.speak_async(text)
-            self._settle(ok and text != "")
+            self._settle(ok and text != "",
+                         "microphone silent" if silent else None)
 
         t = threading.Thread(target=work, daemon=True)
         t.start()
 
-    def _settle(self, ok):
+    def _settle(self, ok, status=None):
         with self._final_lock:
             self.state = IDLE
         self._partial_stop.clear()
         self.bubble.collapse()
-        self.bar.set_text("", 0, status="done" if ok else "no speech detected")
+        self.bar.set_text(
+            "", 0, status=status or ("done" if ok else "no speech detected")
+        )
         self.bubble.set_state(IDLE)
         _t = threading.Timer(1.2, self._hide_bar)
         _t.daemon = True
@@ -522,6 +575,7 @@ class App:
     def run(self):
         self.build()
         self.mic.start()
+        threading.Thread(target=self._check_mic_alive, daemon=True).start()
         self._install_esc_cancel()
         print("[app] bubble up — click to expand, hold the pill to talk", flush=True)
         d = self.ctx.d
@@ -572,12 +626,84 @@ class App:
             self.bubble.handle_event(e)
 
 
+USAGE = """HarfDown2List (X11)
+
+  hd2l           start the app
+  hd2l --doctor  what this session can do (a report, nothing is started)
+"""
+
+
+def doctor():
+    """Print what this session offers.
+
+    The first thing to look at when dictation produces nothing: is there
+    an X display, which microphone is the default, and - the question that
+    actually gets asked - is that microphone delivering samples at all.
+    """
+    import os
+    import subprocess
+
+    print("HarfDown2List - session report")
+    print("")
+    print("the session")
+    print("  DISPLAY             = %s" % (os.environ.get("DISPLAY") or "-"))
+    print("  XDG_CURRENT_DESKTOP = %s"
+          % (os.environ.get("XDG_CURRENT_DESKTOP") or "-"))
+    print("  XDG_SESSION_TYPE    = %s"
+          % (os.environ.get("XDG_SESSION_TYPE") or "-"))
+
+    print("")
+    print("the microphone")
+    print("  MIC_SOURCE          = %s" % (config.MIC_SOURCE or "system default"))
+    try:
+        r = subprocess.run(["pactl", "get-default-source"], capture_output=True,
+                           text=True, timeout=5)
+        print("  default source      = %s" % (r.stdout.strip() or "-"))
+    except Exception as e:
+        print("  default source      = cannot ask pactl (%s)" % e)
+    try:
+        peak = probe_peak()
+    except Exception as e:
+        peak = None
+        print("  samples             = cannot open the microphone (%s)" % e)
+    if peak is not None:
+        if peak <= 0.0:
+            print("  samples             = SILENT (every sample is zero)")
+            print("")
+            print("  The microphone returns exact zeros, so Whisper's VAD drops")
+            print("  100% of every chunk and nothing is ever transcribed - that is")
+            print("  what 'VAD filter removed <the whole chunk>' means.")
+            print("  Fix the input: unmute it, replug it, or choose another")
+            print("  source (pactl set-default-source <name>).")
+        else:
+            print("  samples             = alive (peak %.4f)" % peak)
+
+    print("")
+    print("the paste")
+    print("  PASTE_METHOD        = %s" % config.PASTE_METHOD)
+    print("  xdotool             = %s"
+          % ("yes" if subprocess.run(["which", "xdotool"], capture_output=True
+                                     ).returncode == 0 else "NO"))
+    print("  xclip               = %s"
+          % ("yes" if subprocess.run(["which", "xclip"], capture_output=True
+                                     ).returncode == 0 else "NO"))
+    return 0
+
+
 def main():
+    argv = sys.argv[1:]
+    if "--doctor" in argv:
+        # a report about this session - it starts nothing
+        return doctor()
+    if "-h" in argv or "--help" in argv:
+        print(USAGE)
+        return 0
     logs.setup()
     log = logs.get_logger("app")
     log.info("HarfDown2List starting")
     App().run()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

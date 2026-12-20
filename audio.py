@@ -104,6 +104,24 @@ class Mic:
         """Pause/resume capture: paused blocks are dropped, metering continues."""
         self._paused = paused
 
+    def peak_level(self):
+        """Peak |sample| over the rolling prebuffer (0.0 = nothing there yet).
+
+        A muted, unplugged or dead microphone returns exact zeros. Whisper's
+        VAD then throws away 100% of every chunk, so the session ends with an
+        empty transcript and the app looks broken with no visible reason.
+        This is how that case is told apart from a quiet room.
+        """
+        if not self._prebuf:
+            return 0.0
+        blocks = list(self._prebuf)
+        if not blocks:
+            return 0.0
+        a = np.concatenate(blocks).astype(np.float32) / 32768.0
+        if a.size == 0:
+            return 0.0
+        return float(np.max(np.abs(a)))
+
     @staticmethod
     def blocks_to_audio(blocks, trim=True):
         """Concatenate int16 blocks into a float32 mono array, optionally
@@ -129,3 +147,26 @@ class Mic:
         start = max(0, first * win - lead)
         end = min(audio.size, (last + 1) * win + trail)
         return audio[start:end]
+
+
+def probe_peak(seconds=0.8):
+    """Capture a moment from the microphone and return its peak level.
+
+    Used by "hd2l --doctor": it opens its own short stream (so it works
+    with the app not running) and reports what the microphone really
+    delivers.  0.0 means digital silence, not a quiet room.
+    """
+    frames = int(seconds * config.SAMPLE_RATE)
+    dev = Mic._find_device()
+    with sd.RawInputStream(
+        samplerate=config.SAMPLE_RATE,
+        blocksize=1600,
+        device=dev if dev is not None else sd.default.device[0],
+        dtype="int16",
+        channels=1,
+    ) as st:
+        data, _ = st.read(frames)
+    a = np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
+    if a.size == 0:
+        return 0.0
+    return float(np.max(np.abs(a)))
